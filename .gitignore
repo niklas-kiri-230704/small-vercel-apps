@@ -1,0 +1,14 @@
+# secrets — never commit
+.env
+**/.env
+
+# deps & runtime
+node_modules/
+**/node_modules/
+**/data/*.json
+npm-debug.log
+.DS_Store
+*.stackdump
+
+
+vercel-app-ideas.md
