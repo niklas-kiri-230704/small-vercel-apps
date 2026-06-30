@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Site Health Report Card</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --line: #272b35;
+    --text: #e7e9ee;
+    --muted: #8a90a0;
+    --accent: #5ee0a0;
+    --bad: #ff6b6b;
+    --warn: #f3c969;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 48px 16px;
+  }
+  h1 {
+    font-size: 1.4rem;
+    letter-spacing: -0.02em;
+    margin: 0 0 4px;
+  }
+  .sub { color: var(--muted); margin-bottom: 28px; font-size: 0.9rem; }
+  form {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    max-width: 560px;
+  }
+  input[type=text] {
+    flex: 1;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: var(--text);
+    padding: 12px 14px;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 0.95rem;
+  }
+  input[type=text]:focus { outline: 2px solid var(--accent); }
+  button {
+    background: var(--accent);
+    color: #07140d;
+    border: none;
+    padding: 12px 20px;
+    border-radius: 8px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: progress; }
+  #result {
+    width: 100%;
+    max-width: 560px;
+    margin-top: 28px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 24px;
+  }
+  .grade-row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 18px;
+  }
+  .grade {
+    font-size: 3rem;
+    font-weight: 800;
+    width: 76px;
+    height: 76px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .grade-A, .grade-B { background: rgba(94,224,160,0.15); color: var(--accent); }
+  .grade-C { background: rgba(243,201,105,0.15); color: var(--warn); }
+  .grade-D, .grade-F { background: rgba(255,107,107,0.15); color: var(--bad); }
+  .meta { font-size: 0.85rem; color: var(--muted); line-height: 1.5; }
+  .section-title {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin: 18px 0 8px;
+  }
+  .hrow {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 0.88rem;
+  }
+  .hrow:last-child { border-bottom: none; }
+  .ok { color: var(--accent); }
+  .miss { color: var(--bad); }
+  .err { color: var(--bad); }
+  footer { margin-top: 40px; color: var(--muted); font-size: 0.78rem; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+  <h1>Site Health Report Card</h1>
+  <div class="sub">SSL · security headers · response time — checked server-side</div>
+
+  <form id="f">
+    <input type="text" id="urlInput" placeholder="example.com" autocomplete="off" />
+    <button type="submit" id="go">Check</button>
+  </form>
+
+  <div id="result"></div>
+
+  <footer>No data is stored. Checks run live against the target on every request.</footer>
+
+<script>
+const form = document.getElementById('f');
+const input = document.getElementById('urlInput');
+const go = document.getElementById('go');
+const result = document.getElementById('result');
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = input.value.trim();
+  if (!url) return;
+  go.disabled = true;
+  go.textContent = 'Checking…';
+  result.innerHTML = '';
+  try {
+    const res = await fetch('/api/check?url=' + encodeURIComponent(url));
+    const data = await res.json();
+    render(data);
+  } catch (err) {
+    result.innerHTML = '<div class="card err">Request failed: ' + err.message + '</div>';
+  } finally {
+    go.disabled = false;
+    go.textContent = 'Check';
+  }
+});
+
+function render(d) {
+  if (d.error) {
+    result.innerHTML = '<div class="card err">' + d.error + '</div>';
+    return;
+  }
+  const headerRows = d.headers.map(h => `
+    <div class="hrow">
+      <span>${h.label}</span>
+      <span class="${h.present ? 'ok' : 'miss'}">${h.present ? 'present' : 'missing'}</span>
+    </div>
+  `).join('');
+
+  const sslLine = d.https
+    ? (d.ssl
+        ? `Cert valid for ${d.ssl.daysLeft} more day(s), issued by ${d.ssl.issuer || 'unknown'}`
+        : 'Could not read certificate')
+    : 'Site is served over plain HTTP (no TLS)';
+
+  result.innerHTML = `
+    <div class="card">
+      <div class="grade-row">
+        <div class="grade grade-${d.grade}">${d.grade}</div>
+        <div class="meta">
+          ${d.url}<br/>
+          HTTP ${d.httpStatus} · ${d.responseTimeMs}ms response<br/>
+          ${sslLine}
+        </div>
+      </div>
+      <div class="section-title">Security headers</div>
+      ${headerRows}
+    </div>
+  `;
+}
+</script>
+</body>
+</html>
