@@ -3,6 +3,7 @@
   "devCommand": "npx vercel dev",
   "installCommand": "npm install",
   "framework": null,
+  "outputDirectory": ".",
   "functions": {
     "api/**/*.js": {
       "maxDuration": 30
