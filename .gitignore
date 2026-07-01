@@ -9,6 +9,3 @@ node_modules/
 npm-debug.log
 .DS_Store
 *.stackdump
-
-
-vercel-app-ideas.md

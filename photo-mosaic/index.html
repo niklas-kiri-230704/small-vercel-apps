@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Photo Mosaic Generator</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 800px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.5rem; margin-bottom: 1.5rem; }
+    .upload-area { border: 2px dashed #ccc; border-radius: 8px; padding: 3rem; text-align: center; margin-bottom: 1.5rem; cursor: pointer; transition: border-color 0.2s; }
+    .upload-area:hover, .upload-area.dragover { border-color: #000; background: #fafafa; }
+    .upload-area input { display: none; }
+    .preview { display: none; max-width: 100%; max-height: 300px; border-radius: 4px; margin-bottom: 1rem; }
+    .preview.show { display: block; }
+    .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; padding: 1rem; background: #f9f9f9; border-radius: 8px; }
+    .option-group label { display: block; font-weight: 500; margin-bottom: 0.5rem; font-size: 0.9rem; }
+    .option-group input, .option-group select { width: 100%; padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
+    button { width: 100%; padding: 1rem; font-size: 1rem; background: #000; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+    button:disabled { background: #999; cursor: not-allowed; }
+    button:hover:not(:disabled) { background: #333; }
+    .progress { margin-top: 1rem; display: none; }
+    .progress.show { display: block; }
+    .progress-bar { height: 8px; background: #eee; border-radius: 4px; overflow: hidden; }
+    .progress-fill { height: 100%; background: #000; width: 0%; transition: width 0.3s; }
+    .progress-text { text-align: center; margin-top: 0.5rem; font-size: 0.9rem; color: #666; }
+    .result { margin-top: 1.5rem; display: none; }
+    .result.show { display: block; }
+    .result img { max-width: 100%; border-radius: 4px; }
+    .result-actions { display: flex; gap: 1rem; margin-top: 1rem; }
+    .error { color: #c00; margin-top: 1rem; display: none; }
+    .error.show { display: block; }
+    .info { font-size: 0.85rem; color: #666; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Photo Mosaic Generator</h1>
+  
+  <div class="upload-area" id="uploadArea">
+    <input type="file" id="fileInput" accept="image/*">
+    <p><strong>Click or drag</strong> to upload a target image</p>
+    <p style="font-size: 0.9rem; color: #666; margin-top: 0.5rem;">PNG, JPG, WebP • Max 10MB</p>
+  </div>
+  
+  <img class="preview" id="preview" alt="Preview">
+  
+  <div class="options">
+    <div class="option-group">
+      <label>Tile Size (px)</label>
+      <input type="number" id="tileSize" value="20" min="8" max="64" step="2">
+    </div>
+    <div class="option-group">
+      <label>Tile Source</label>
+      <select id="tileSource">
+        <option value="emoji">Emoji (built-in)</option>
+        <option value="color">Solid Colors</option>
+      </select>
+    </div>
+    <div class="option-group">
+      <label>Output Width (px)</label>
+      <input type="number" id="outputWidth" value="1200" min="400" max="3000" step="100">
+    </div>
+  </div>
+  
+  <button id="generateBtn" disabled>Generate Mosaic</button>
+  
+  <div class="progress" id="progress">
+    <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+    <div class="progress-text" id="progressText">Preparing...</div>
+  </div>
+  
+  <div class="error" id="error"></div>
+  
+  <div class="result" id="result">
+    <h3>Result</h3>
+    <img id="resultImg" alt="Mosaic result">
+    <div class="result-actions">
+      <button id="downloadBtn">Download PNG</button>
+      <button id="newBtn">New Image</button>
+    </div>
+  </div>
+
+  <p class="info">Generates server-side with Sharp. Large images (3000px+) may take 30-60s.</p>
+
+  <script>
+    const uploadArea = document.getElementById('uploadArea');
+    const fileInput = document.getElementById('fileInput');
+    const preview = document.getElementById('preview');
+    const generateBtn = document.getElementById('generateBtn');
+    const progress = document.getElementById('progress');
+    const progressFill = document.getElementById('progressFill');
+    const progressText = document.getElementById('progressText');
+    const errorEl = document.getElementById('error');
+    const result = document.getElementById('result');
+    const resultImg = document.getElementById('resultImg');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const newBtn = document.getElementById('newBtn');
+
+    let currentBlob = null;
+
+    uploadArea.addEventListener('click', () => fileInput.click());
+    uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('dragover'); });
+    uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
+    uploadArea.addEventListener('drop', (e) => { e.preventDefault(); uploadArea.classList.remove('dragover'); handleFile(e.dataTransfer.files[0]); });
+    fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+    function handleFile(file) {
+      if (!file || !file.type.startsWith('image/')) {
+        showError('Please select an image file');
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        showError('File too large (max 10MB)');
+        return;
+      }
+      currentBlob = file;
+      const url = URL.createObjectURL(file);
+      preview.src = url;
+      preview.classList.add('show');
+      generateBtn.disabled = false;
+      hideError();
+      result.classList.remove('show');
+    }
+
+    function showError(msg) { errorEl.textContent = msg; errorEl.classList.add('show'); }
+    function hideError() { errorEl.classList.remove('show'); }
+
+    generateBtn.addEventListener('click', async () => {
+      if (!currentBlob) return;
+      
+      generateBtn.disabled = true;
+      progress.classList.add('show');
+      progressFill.style.width = '0%';
+      progressText.textContent = 'Uploading...';
+      hideError();
+      result.classList.remove('show');
+
+      const formData = new FormData();
+      formData.append('image', currentBlob);
+      formData.append('tileSize', document.getElementById('tileSize').value);
+      formData.append('tileSource', document.getElementById('tileSource').value);
+      formData.append('outputWidth', document.getElementById('outputWidth').value);
+
+      try {
+        const response = await fetch('/api/generate', {
+          method: 'POST',
+          body: formData
+        });
+
+        const reader = response.body?.getReader();
+        const contentLength = response.headers.get('content-length');
+        let received = 0;
+        const chunks = [];
+
+        if (reader) {
+          progressText.textContent = 'Generating mosaic...';
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.length;
+            if (contentLength) {
+              const pct = Math.round((received / parseInt(contentLength)) * 100);
+              progressFill.style.width = `${pct}%`;
+              progressText.textContent = `Generating... ${pct}%`;
+            }
+          }
+        } else {
+          const blob = await response.blob();
+          chunks.push(new Uint8Array(await blob.arrayBuffer()));
+        }
+
+        if (!response.ok) {
+          const err = new TextDecoder().decode(Buffer.concat(chunks));
+          throw new Error(err || 'Generation failed');
+        }
+
+        const blob = new Blob(chunks, { type: 'image/png' });
+        const url = URL.createObjectURL(blob);
+        resultImg.src = url;
+        result.classList.add('show');
+        progress.classList.remove('show');
+        generateBtn.disabled = false;
+
+        downloadBtn.onclick = () => {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `mosaic-${Date.now()}.png`;
+          a.click();
+        };
+      } catch (e) {
+        showError(e.message);
+        progress.classList.remove('show');
+        generateBtn.disabled = false;
+      }
+    });
+
+    newBtn.addEventListener('click', () => {
+      currentBlob = null;
+      preview.classList.remove('show');
+      preview.src = '';
+      result.classList.remove('show');
+      generateBtn.disabled = true;
+      fileInput.value = '';
+    });
+  </script>
+</body>
+</html>

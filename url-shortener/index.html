@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>URL Shortener</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 600px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.5rem; margin-bottom: 1.5rem; }
+    .form-group { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+    input[type="url"] { flex: 1; padding: 0.75rem; font-size: 1rem; border: 1px solid #ccc; border-radius: 4px; }
+    button { padding: 0.75rem 1.5rem; font-size: 1rem; background: #000; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+    button:hover { background: #333; }
+    .result { margin-top: 1rem; padding: 1rem; background: #f5f5f5; border-radius: 4px; display: none; }
+    .result.show { display: block; }
+    .result a { color: #0066cc; word-break: break-all; }
+    .stats { margin-top: 1.5rem; }
+    .stat-row { display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid #eee; }
+    .error { color: #c00; margin-top: 0.5rem; display: none; }
+    .error.show { display: block; }
+    .recent { margin-top: 2rem; }
+    .recent-item { display: flex; justify-content: space-between; padding: 0.5rem; background: #fafafa; margin-bottom: 0.25rem; border-radius: 4px; font-size: 0.9rem; }
+    .recent-item a { color: #0066cc; text-decoration: none; }
+    .recent-item a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <h1>URL Shortener</h1>
+  
+  <div class="form-group">
+    <input type="url" id="urlInput" placeholder="https://example.com/very/long/url" required>
+    <button id="shortenBtn">Shorten</button>
+  </div>
+  
+  <div class="error" id="error"></div>
+  
+  <div class="result" id="result">
+    <strong>Short URL:</strong>
+    <div><a id="shortLink" href="#" target="_blank"></a></div>
+    <div style="margin-top: 0.5rem;"><strong>Clicks:</strong> <span id="clickCount">0</span></div>
+  </div>
+
+  <div class="stats" id="stats" style="display:none;">
+    <h3>Click History</h3>
+    <div id="clickHistory"></div>
+  </div>
+
+  <div class="recent">
+    <h3>Recent Links</h3>
+    <div id="recentList"></div>
+  </div>
+
+  <script>
+    const API = '/api';
+    
+    async function loadRecent() {
+      try {
+        const res = await fetch(`${API}/recent`);
+        const data = await res.json();
+        const list = document.getElementById('recentList');
+        list.innerHTML = data.map(item => `
+          <div class="recent-item">
+            <a href="/${item.slug}" target="_blank">${item.slug}</a>
+            <span>${item.clicks} clicks • ${new Date(item.created).toLocaleDateString()}</span>
+          </div>
+        `).join('') || '<p style="color:#666;">No links yet</p>';
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    document.getElementById('shortenBtn').addEventListener('click', async () => {
+      const url = document.getElementById('urlInput').value.trim();
+      const errorEl = document.getElementById('error');
+      const resultEl = document.getElementById('result');
+      const statsEl = document.getElementById('stats');
+      
+      errorEl.classList.remove('show');
+      resultEl.classList.remove('show');
+      statsEl.style.display = 'none';
+      
+      if (!url) return;
+      
+      try {
+        const res = await fetch(`${API}/create`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url })
+        });
+        const data = await res.json();
+        
+        if (!res.ok) throw new Error(data.error || 'Failed to create');
+        
+        document.getElementById('shortLink').href = data.shortUrl;
+        document.getElementById('shortLink').textContent = data.shortUrl;
+        document.getElementById('clickCount').textContent = data.clicks;
+        resultEl.classList.add('show');
+        document.getElementById('urlInput').value = '';
+        
+        loadRecent();
+      } catch (e) {
+        errorEl.textContent = e.message;
+        errorEl.classList.add('show');
+      }
+    });
+
+    loadRecent();
+  </script>
+</body>
+</html>
