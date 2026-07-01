@@ -1,4 +1,6 @@
-import { kv } from '@vercel/kv';
+import { Redis } from '@upstash/redis';
+
+const redis = Redis.fromEnv();
 
 export default async function handler(req, res) {
   const { slug } = req.query;
@@ -8,13 +10,13 @@ export default async function handler(req, res) {
   }
 
   const key = `url:${slug}`;
-  const data = await kv.hgetall(key);
+  const data = await redis.hgetall(key);
   
   if (!data || !data.url) {
     return res.status(404).json({ error: 'Not found' });
   }
 
-  const clicks = await kv.lrange(`clicks:${slug}`, 0, 99);
+  const clicks = await redis.lrange(`clicks:${slug}`, 0, 99);
   
   res.json({
     slug,

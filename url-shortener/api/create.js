@@ -1,4 +1,6 @@
-import { kv } from '@vercel/kv';
+import { Redis } from '@upstash/redis';
+
+const redis = Redis.fromEnv();
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -13,13 +15,13 @@ export default async function handler(req, res) {
   const slug = Math.random().toString(36).slice(2, 8);
   const key = `url:${slug}`;
   
-  await kv.hset(key, {
+  await redis.hset(key, {
     url,
     clicks: '0',
     created: Date.now().toString()
   });
-  await kv.lpush('recent:slugs', slug);
-  await kv.ltrim('recent:slugs', 0, 49);
+  await redis.lpush('recent:slugs', slug);
+  await redis.ltrim('recent:slugs', 0, 49);
 
   const baseUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : `http://localhost:3000`;
   const shortUrl = `${baseUrl}/${slug}`;

@@ -1,11 +1,13 @@
-import { kv } from '@vercel/kv';
+import { Redis } from '@upstash/redis';
+
+const redis = Redis.fromEnv();
 
 export default async function handler(req, res) {
-  const slugs = await kv.lrange('recent:slugs', 0, 19);
+  const slugs = await redis.lrange('recent:slugs', 0, 19);
   const results = [];
   
   for (const slug of slugs) {
-    const data = await kv.hgetall(`url:${slug}`);
+    const data = await redis.hgetall(`url:${slug}`);
     if (data && data.url) {
       results.push({
         slug,
