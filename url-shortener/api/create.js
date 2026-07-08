@@ -7,8 +7,12 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { url } = req.body;
-  if (!url || !/^https?:\/\//.test(url)) {
+  let body = req.body;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { body = {}; }
+  }
+  const url = body && body.url;
+  if (!url || !/^https?:\/\//i.test(url)) {
     return res.status(400).json({ error: 'Valid URL required' });
   }
 

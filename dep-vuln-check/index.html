@@ -116,9 +116,15 @@ go.addEventListener('click', async () => {
   }
 });
 
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
 function render(d) {
   if (d.error) {
-    result.innerHTML = '<div class="pkg">' + d.error + '</div>';
+    result.innerHTML = '<div class="pkg">' + esc(d.error) + '</div>';
     return;
   }
   hint.textContent = `${d.checked} package(s) checked, ${d.vulnerableCount} with known issues` +
@@ -133,15 +139,15 @@ function render(d) {
         : '<span class="badge badge-ok">clean</span>';
     const vulnList = r.vulns.map(v => `
       <div class="vuln">
-        <a href="${v.url}" target="_blank" rel="noopener">${v.id}</a>
-        ${v.severity ? ' · ' + v.severity : ''}
-        <div class="summary">${v.summary}</div>
+        <a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.id)}</a>
+        ${v.severity ? ' · ' + esc(v.severity) : ''}
+        <div class="summary">${esc(v.summary)}</div>
       </div>
     `).join('');
     return `
       <div class="pkg">
         <div class="pkg-head">
-          <span>${r.name}${r.version ? '@' + r.version : ''}</span>
+          <span>${esc(r.name)}${r.version ? '@' + esc(r.version) : ''}</span>
           ${badge}
         </div>
         ${vulnList}

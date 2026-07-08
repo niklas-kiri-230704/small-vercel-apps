@@ -39,7 +39,7 @@
   <div class="upload-area" id="uploadArea">
     <input type="file" id="fileInput" accept="image/*">
     <p><strong>Click or drag</strong> to upload a target image</p>
-    <p style="font-size: 0.9rem; color: #666; margin-top: 0.5rem;">PNG, JPG, WebP • Max 10MB</p>
+    <p style="font-size: 0.9rem; color: #666; margin-top: 0.5rem;">PNG, JPG, WebP • Max 4MB</p>
   </div>
   
   <img class="preview" id="preview" alt="Preview">
@@ -109,8 +109,9 @@
         showError('Please select an image file');
         return;
       }
-      if (file.size > 10 * 1024 * 1024) {
-        showError('File too large (max 10MB)');
+      // Vercel serverless functions cap the request body at ~4.5MB.
+      if (file.size > 4 * 1024 * 1024) {
+        showError('File too large (max 4MB — Vercel request body limit)');
         return;
       }
       currentBlob = file;
@@ -171,8 +172,15 @@
         }
 
         if (!response.ok) {
-          const err = new TextDecoder().decode(Buffer.concat(chunks));
-          throw new Error(err || 'Generation failed');
+          // Concatenate the received chunks (browser has no Buffer) and decode.
+          const total = chunks.reduce((n, c) => n + c.length, 0);
+          const merged = new Uint8Array(total);
+          let off = 0;
+          for (const c of chunks) { merged.set(c, off); off += c.length; }
+          const text = new TextDecoder().decode(merged);
+          let msg = 'Generation failed';
+          try { msg = JSON.parse(text).error || msg; } catch { if (text) msg = text; }
+          throw new Error(msg);
         }
 
         const blob = new Blob(chunks, { type: 'image/png' });

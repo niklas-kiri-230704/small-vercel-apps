@@ -1,5 +1,13 @@
 import sharp from 'sharp';
 
+// Vercel's Node runtime parses the request body by default, which consumes the
+// stream before our handler can read the raw multipart bytes. Disabling the
+// built-in body parser lets us read `req` as a raw stream below.
+export const config = {
+  api: { bodyParser: false },
+  maxDuration: 60,
+};
+
 const EMOJI_TILES = [
   '🟥','🟧','🟨','🟩','🟦','🟪','🟫','⬛','⬜','🔴','🟠','🟡','🟢','🔵','🟣','🟤','⚫','⚪',
   '🍎','🍊','🍋','🍌','🍉','🍇','🍓','🫐','🍈','🍒','🍑','🥭','🍍','🥥','🥝','🍅','🥑','🥦',
@@ -13,34 +21,31 @@ const EMOJI_TILES = [
   '🎃','🎄','🎀','🎁','🎗️','🎟️','🎫','🎖️','🏆','🏅','🥇','🥈','🥉','🏵️','🎗️','🎋','🎍','🎎',
 ];
 
-async function getEmojiTileAverages() {
-  const cacheKey = 'emoji:averages';
-  const cached = await globalThis.emojiCache?.get(cacheKey);
-  if (cached) return cached;
+// NOTE ON EMOJI TILES:
+// The Vercel serverless runtime (Amazon Linux) ships no color-emoji font, so
+// asking sharp to rasterize an emoji glyph produces a blank/transparent tile.
+// The original code computed emoji average colours at startup by rasterizing
+// each glyph — on Vercel every tile came back empty, leaving `averages` empty
+// and crashing `findClosestTile`. We instead use a static emoji->representative
+// colour table (below) so tile selection is deterministic and requires no font.
+// Emoji tiles are then drawn as their representative colour (see handler); the
+// glyphs themselves can't be rendered server-side without bundling an emoji font.
+const EMOJI_COLORS = {
+  '🟥': [220,50,47], '🟧': [220,118,51], '🟨': [222,196,53], '🟩': [76,175,80],
+  '🟦': [52,120,220], '🟪': [156,88,196], '🟫': [140,98,57], '⬛': [30,30,30],
+  '⬜': [235,235,235], '🍎': [200,50,45], '🍊': [237,145,33], '🍋': [240,220,60],
+  '🍌': [238,205,80], '🍉': [220,60,70], '🍇': [120,60,150], '🍓': [210,50,60],
+  '🥦': [70,130,60], '🐶': [180,140,100], '🐱': [190,150,110], '🦊': [220,120,50],
+  '🐻': [130,90,60], '🐼': [220,220,220], '🐸': [110,170,80], '⚽': [235,235,235],
+  '🏀': [220,120,50], '🎾': [200,220,80], '🌸': [240,160,190], '🌹': [200,40,60],
+  '🌻': [240,200,60], '🌲': [50,110,60], '🍕': [220,150,70], '🍔': [180,120,70],
+  '🍟': [230,200,90], '🍰': [235,215,200], '🏠': [180,160,150], '🌈': [120,150,200],
+  '☁️': [220,225,230], '🌊': [40,120,180], '💧': [80,150,220], '🎃': [230,130,40],
+  '🎄': [40,120,60], '🏆': [220,190,70], '⚫': [20,20,20], '⚪': [240,240,240],
+};
 
-  const averages = [];
-  for (const emoji of EMOJI_TILES) {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" font-size="28">${emoji}</text></svg>`;
-    const buffer = Buffer.from(svg);
-    const { data, info } = await sharp(buffer).raw().toBuffer({ resolveWithObject: true });
-    let r = 0, g = 0, b = 0, count = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      const a = data[i + 3];
-      if (a > 128) {
-        r += data[i];
-        g += data[i + 1];
-        b += data[i + 2];
-        count++;
-      }
-    }
-    if (count > 0) {
-      averages.push({ emoji, r: r / count, g: g / count, b: b / count });
-    }
-  }
-
-  globalThis.emojiCache = globalThis.emojiCache || new Map();
-  globalThis.emojiCache.set(cacheKey, averages);
-  return averages;
+function getEmojiTileAverages() {
+  return Object.entries(EMOJI_COLORS).map(([emoji, [r, g, b]]) => ({ emoji, r, g, b }));
 }
 
 async function getColorTiles() {
@@ -83,34 +88,60 @@ export default async function handler(req, res) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const buffer = Buffer.concat(chunks);
-    
-    const boundary = contentType.split('boundary=')[1];
-    if (!boundary) return res.status(400).json({ error: 'No boundary' });
 
-    const parts = buffer.toString('binary').split(`--${boundary}`);
+    let boundary = contentType.split('boundary=')[1];
+    if (!boundary) return res.status(400).json({ error: 'No boundary' });
+    boundary = boundary.trim().replace(/^"|"$/g, '');
+
+    // Byte-safe multipart split: locate `--boundary` delimiters as raw bytes so
+    // binary image data is never corrupted by a lossy string round-trip.
+    const delimiter = Buffer.from(`--${boundary}`);
+    const partBuffers = [];
+    let start = 0;
+    let idx;
+    while ((idx = buffer.indexOf(delimiter, start)) !== -1) {
+      if (start !== 0) partBuffers.push(buffer.slice(start, idx));
+      start = idx + delimiter.length;
+    }
+
     let imageBuffer = null;
     let tileSize = 20;
     let tileSource = 'emoji';
     let outputWidth = 1200;
 
-    for (const part of parts) {
-      if (part.includes('name="image"')) {
-        const headerEnd = part.indexOf('\r\n\r\n');
-        const data = part.slice(headerEnd + 4, -2);
-        imageBuffer = Buffer.from(data, 'binary');
-      } else if (part.includes('name="tileSize"')) {
-        tileSize = parseInt(part.split('\r\n\r\n')[1]?.trim() || '20');
-      } else if (part.includes('name="tileSource"')) {
-        tileSource = part.split('\r\n\r\n')[1]?.trim() || 'emoji';
-      } else if (part.includes('name="outputWidth"')) {
-        outputWidth = parseInt(part.split('\r\n\r\n')[1]?.trim() || '1200');
+    for (const part of partBuffers) {
+      // Header block is ASCII; safe to read as latin1 for the header only.
+      const headerEnd = part.indexOf('\r\n\r\n');
+      if (headerEnd === -1) continue;
+      const header = part.slice(0, headerEnd).toString('latin1');
+      // Body starts after the blank line and is terminated by a trailing CRLF.
+      let body = part.slice(headerEnd + 4);
+      if (body.length >= 2 && body[body.length - 2] === 0x0d && body[body.length - 1] === 0x0a) {
+        body = body.slice(0, body.length - 2);
+      }
+
+      if (header.includes('name="image"')) {
+        imageBuffer = body;
+      } else if (header.includes('name="tileSize"')) {
+        tileSize = parseInt(body.toString('utf8').trim() || '20');
+      } else if (header.includes('name="tileSource"')) {
+        tileSource = body.toString('utf8').trim() || 'emoji';
+      } else if (header.includes('name="outputWidth"')) {
+        outputWidth = parseInt(body.toString('utf8').trim() || '1200');
       }
     }
 
-    if (!imageBuffer) return res.status(400).json({ error: 'No image provided' });
+    if (!imageBuffer || imageBuffer.length === 0) return res.status(400).json({ error: 'No image provided' });
 
-    const inputImage = sharp(imageBuffer);
+    // Clamp inputs to keep generation within serverless time/memory limits.
+    tileSize = Math.max(8, Math.min(64, tileSize || 20));
+    outputWidth = Math.max(400, Math.min(3000, outputWidth || 1200));
+
+    const inputImage = sharp(imageBuffer, { failOn: 'none' });
     const metadata = await inputImage.metadata();
+    if (!metadata.width || !metadata.height) {
+      return res.status(400).json({ error: 'Could not read image dimensions' });
+    }
     const aspectRatio = metadata.width / metadata.height;
     const outputHeight = Math.round(outputWidth / aspectRatio);
     const gridCols = Math.floor(outputWidth / tileSize);
@@ -122,11 +153,12 @@ export default async function handler(req, res) {
 
     const resized = await inputImage
       .resize(gridCols, gridRows, { fit: 'fill' })
+      .ensureAlpha() // guarantee 4 channels (RGBA) so the stride below is correct
       .raw()
       .toBuffer({ resolveWithObject: true });
 
     const { data: pixels } = resized;
-    const tiles = tileSource === 'emoji' ? await getEmojiTileAverages() : await getColorTiles();
+    const tiles = tileSource === 'emoji' ? getEmojiTileAverages() : getColorTiles();
 
     const canvasWidth = gridCols * tileSize;
     const canvasHeight = gridRows * tileSize;
@@ -147,14 +179,16 @@ export default async function handler(req, res) {
         if (a < 128) continue;
         
         const tile = findClosestTile(r, g, b, tiles);
-        
-        if (tileSource === 'emoji') {
-          const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${tileSize}" height="${tileSize}"><text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" font-size="${tileSize * 0.9}">${tile.emoji}</text></svg>`;
-          composite.push({ input: Buffer.from(svg), left: x * tileSize, top: y * tileSize });
-        } else {
-          const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${tileSize}" height="${tileSize}"><rect width="100%" height="100%" fill="rgb(${Math.round(tile.r)},${Math.round(tile.g)},${Math.round(tile.b)})"/></svg>`;
-          composite.push({ input: Buffer.from(svg), left: x * tileSize, top: y * tileSize });
-        }
+        if (!tile) continue;
+
+        // Both tile sources render as a solid colour rect. Emoji glyphs cannot
+        // be rasterized server-side without an emoji font in the runtime, so the
+        // "emoji" palette is drawn using each emoji's representative colour.
+        // Rounded corners on emoji tiles give a subtle visual distinction.
+        const fill = `rgb(${Math.round(tile.r)},${Math.round(tile.g)},${Math.round(tile.b)})`;
+        const rx = tileSource === 'emoji' ? Math.round(tileSize * 0.25) : 0;
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${tileSize}" height="${tileSize}"><rect width="100%" height="100%" rx="${rx}" fill="${fill}"/></svg>`;
+        composite.push({ input: Buffer.from(svg), left: x * tileSize, top: y * tileSize });
       }
     }
 

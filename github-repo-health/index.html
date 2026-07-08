@@ -114,26 +114,32 @@ form.addEventListener('submit', async (e) => {
   }
 });
 
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
 function render(d) {
   if (d.error) {
-    result.innerHTML = '<div class="card bad">' + d.error + '</div>';
+    result.innerHTML = '<div class="card bad">' + esc(d.error) + '</div>';
     return;
   }
   const signalRows = d.signals.map(s => `
     <div class="signal">
-      <span class="${s.ok ? 'ok' : 'bad'}">${s.label}</span>
-      <span class="note">${s.note}</span>
+      <span class="${s.ok ? 'ok' : 'bad'}">${esc(s.label)}</span>
+      <span class="note">${esc(s.note)}</span>
     </div>
   `).join('');
 
   result.innerHTML = `
     <div class="card">
       <div class="grade-row">
-        <div class="grade grade-${d.grade}">${d.grade}</div>
+        <div class="grade grade-${esc(d.grade)}">${esc(d.grade)}</div>
         <div class="meta">
-          <b>${d.repo}</b><br/>
-          ${d.description || 'No description'}<br/>
-          ★ ${d.stars} · ⑂ ${d.forks}
+          <b>${esc(d.repo)}</b><br/>
+          ${esc(d.description || 'No description')}<br/>
+          ★ ${esc(d.stars)} · ⑂ ${esc(d.forks)}
         </div>
       </div>
       ${signalRows}

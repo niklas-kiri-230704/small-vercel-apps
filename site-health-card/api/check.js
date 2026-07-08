@@ -12,7 +12,29 @@ const SECURITY_HEADERS = [
 function normalizeUrl(input) {
   let url = input.trim();
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-  return new URL(url);
+  const parsed = new URL(url);
+  if (isBlockedHost(parsed.hostname)) {
+    throw new Error('blocked host');
+  }
+  return parsed;
+}
+
+// Basic SSRF guard: reject localhost, link-local, and private ranges so this
+// public endpoint can't be used to probe internal services or cloud metadata.
+function isBlockedHost(hostname) {
+  const h = hostname.toLowerCase();
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.internal') || h.endsWith('.local')) return true;
+  if (h === '169.254.169.254' || h === 'metadata.google.internal') return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;           // link-local
+    if (a === 172 && b >= 16 && b <= 31) return true;  // private
+    if (a === 192 && b === 168) return true;           // private
+  }
+  if (h === '::1' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80')) return true;
+  return false;
 }
 
 function getCertInfo(hostname) {
@@ -52,8 +74,11 @@ module.exports = async (req, res) => {
   let target;
   try {
     target = normalizeUrl(Array.isArray(raw) ? raw[0] : raw);
-  } catch {
-    res.status(400).json({ error: 'That does not look like a valid URL' });
+  } catch (e) {
+    const msg = e && e.message === 'blocked host'
+      ? 'That host is not allowed (local/private addresses are blocked)'
+      : 'That does not look like a valid URL';
+    res.status(400).json({ error: msg });
     return;
   }
 

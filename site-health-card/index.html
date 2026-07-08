@@ -153,31 +153,37 @@ form.addEventListener('submit', async (e) => {
   }
 });
 
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
 function render(d) {
   if (d.error) {
-    result.innerHTML = '<div class="card err">' + d.error + '</div>';
+    result.innerHTML = '<div class="card err">' + esc(d.error) + '</div>';
     return;
   }
   const headerRows = d.headers.map(h => `
     <div class="hrow">
-      <span>${h.label}</span>
+      <span>${esc(h.label)}</span>
       <span class="${h.present ? 'ok' : 'miss'}">${h.present ? 'present' : 'missing'}</span>
     </div>
   `).join('');
 
   const sslLine = d.https
     ? (d.ssl
-        ? `Cert valid for ${d.ssl.daysLeft} more day(s), issued by ${d.ssl.issuer || 'unknown'}`
+        ? `Cert valid for ${esc(d.ssl.daysLeft)} more day(s), issued by ${esc(d.ssl.issuer || 'unknown')}`
         : 'Could not read certificate')
     : 'Site is served over plain HTTP (no TLS)';
 
   result.innerHTML = `
     <div class="card">
       <div class="grade-row">
-        <div class="grade grade-${d.grade}">${d.grade}</div>
+        <div class="grade grade-${esc(d.grade)}">${esc(d.grade)}</div>
         <div class="meta">
-          ${d.url}<br/>
-          HTTP ${d.httpStatus} · ${d.responseTimeMs}ms response<br/>
+          ${esc(d.url)}<br/>
+          HTTP ${esc(d.httpStatus)} · ${esc(d.responseTimeMs)}ms response<br/>
           ${sslLine}
         </div>
       </div>
